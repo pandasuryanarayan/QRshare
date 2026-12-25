@@ -80,12 +80,9 @@ Requires JDK 17+ and the Android SDK (compileSdk 36).
 
 ### Signed release builds
 
-**The four secrets below are required.** The workflow fails without them rather
-than quietly signing with a fresh key: Android only accepts an update if the
-signature matches the installed copy, so a rotating key forces every user to
-uninstall before installing.
+CI runs `test`, `lintDebug`, and `assembleDebug` on every push and pull request. On `master`/`main` pushes (whenever a release for `versionName` does not exist yet), `v*` tags, or manual workflow runs, it builds the R8-optimised APK and publishes it directly to **GitHub Releases**.
 
-Add them under *Settings → Secrets and variables → Actions → New repository secret*:
+For seamless in-place updates between versions, add the four repository secrets below under *Settings → Secrets and variables → Actions → New repository secret*. If none are set, CI falls back to generating a per-run signing key (which requires uninstalling an older copy before installing a newer one).
 
 | Secret | What it is |
 |---|---|
@@ -94,8 +91,7 @@ Add them under *Settings → Secrets and variables → Actions → New repositor
 | `KEY_ALIAS` | key alias |
 | `KEY_PASSWORD` | key password |
 
-Once they are set, every build — local, push, or tag — is signed with the same
-key, and APKs install over each other as normal updates.
+Once they are set, every release is signed with the same key and APKs install over each other as normal updates.
 
 Generate a key once and keep it safe — every future update must be signed with it:
 

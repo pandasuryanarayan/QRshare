@@ -71,6 +71,8 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
@@ -97,7 +99,7 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Check signing secrets
+      - name: Resolve signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -105,64 +107,110 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          missing=""
-          [ -z "${KEYSTORE_BASE64:-}" ] && missing="$missing KEYSTORE_BASE64"
-          [ -z "${KEYSTORE_PASSWORD:-}" ] && missing="$missing KEYSTORE_PASSWORD"
-          [ -z "${KEY_ALIAS:-}" ] && missing="$missing KEY_ALIAS"
-          [ -z "${KEY_PASSWORD:-}" ] && missing="$missing KEY_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing"
-            echo "::error::Add them under Settings > Secrets and variables > Actions. See README, 'Signed release builds'. A build signed with a different key cannot install over an existing one."
-            exit 1
-          fi
-          echo "All four signing secrets are present."
+          have=0
+          [ -n "${KEYSTORE_BASE64:-}" ] && have=$((have + 1))
+          [ -n "${KEYSTORE_PASSWORD:-}" ] && have=$((have + 1))
+          [ -n "${KEY_ALIAS:-}" ] && have=$((have + 1))
+          [ -n "${KEY_PASSWORD:-}" ] && have=$((have + 1))
 
-      - name: Decode keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STOREPASS: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: |
           mkdir -p "$RUNNER_TEMP/signing"
           KS="$RUNNER_TEMP/signing/release.keystore"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KS"
-          chmod 600 "$KS"
-          echo "KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
-          echo "SIGNING_MODE=repository secret" >> "$GITHUB_ENV"
-          keytool -list -v -keystore "$KS" -storepass "$STOREPASS" 2>/dev/null \
+
+          if [ "$have" -eq 4 ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KS"
+            chmod 600 "$KS"
+            echo "::add-mask::$KEYSTORE_PASSWORD"
+            echo "::add-mask::$KEY_PASSWORD"
+            {
+              echo "KEYSTORE_PATH=$KS"
+              echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$KEY_ALIAS"
+              echo "KEY_PASSWORD=$KEY_PASSWORD"
+              echo "SIGNING_MODE=repository secret"
+              echo "EPHEMERAL_SIGNING=false"
+            } >> "$GITHUB_ENV"
+            echo "Using repository signing secrets."
+          elif [ "$have" -eq 0 ]; then
+            PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -noprompt -keystore "$KS" -alias qrshare \
+              -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=QRshare, O=Personal, C=IN"
+            chmod 600 "$KS"
+            {
+              echo "KEYSTORE_PATH=$KS"
+              echo "KEYSTORE_PASSWORD=$PASS"
+              echo "KEY_ALIAS=qrshare"
+              echo "KEY_PASSWORD=$PASS"
+              echo "SIGNING_MODE=ephemeral per-run key"
+              echo "EPHEMERAL_SIGNING=true"
+            } >> "$GITHUB_ENV"
+            echo "::warning::No signing secrets configured; generated a per-run release keystore. Add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD for a persistent update signature."
+          else
+            echo "::error::Signing secrets are partially configured ($have of 4 set). Set all four (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) or leave all unset."
+            exit 1
+          fi
+
+          keytool -list -v -keystore "$KS" -storepass "${KEYSTORE_PASSWORD:-$PASS}" 2>/dev/null \
             | grep -E "Alias name|SHA256:" | head -4 || true
 
       - name: Assemble release (R8 full mode, resource shrinking, signed)
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           REQUIRE_SIGNING: 'true'
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
-      - name: Verify signature
+      - name: Verify signature and prepare release metadata
         run: |
+          set -euo pipefail
           APK=app/build/outputs/apk/release/app-release.apk
-          ls -lh "$APK"
+          VERSION_NAME="$(grep -m1 'versionName' app/build.gradle.kts | cut -d'"' -f2)"
+          VERSION_CODE="$(grep -m1 'versionCode' app/build.gradle.kts | grep -oE '[0-9]+')"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG="v${VERSION_NAME}"
+          fi
+          RELEASE_APK="QRshare-${VERSION_NAME}-signed-release.apk"
+          cp "$APK" "$RUNNER_TEMP/$RELEASE_APK"
+
           BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)"
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          APK_SHA256="$(sha256sum "$APK" | cut -d' ' -f1)"
+          APK_BYTES="$(stat -c%s "$APK")"
+          APK_SIZE="$(du -h "$APK" | cut -f1)"
+          CERT_SHA256="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -m1 'certificate SHA-256 digest:' | sed 's/.*digest: //')"
+
+          {
+            echo "VERSION_NAME=$VERSION_NAME"
+            echo "VERSION_CODE=$VERSION_CODE"
+            echo "RELEASE_TAG=$RELEASE_TAG"
+            echo "RELEASE_APK=$RUNNER_TEMP/$RELEASE_APK"
+            echo "APK_SHA256=$APK_SHA256"
+            echo "APK_BYTES=$APK_BYTES"
+            echo "APK_SIZE=$APK_SIZE"
+            echo "CERT_SHA256=$CERT_SHA256"
+          } >> "$GITHUB_ENV"
+
           {
             echo "### QRshare release build"
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| APK size | $(du -h "$APK" | cut -f1) |"
-            echo "| Version | $(grep -m1 'versionName' app/build.gradle.kts | cut -d'"' -f2) |"
+            echo "| APK size | $APK_SIZE ($APK_BYTES bytes) |"
+            echo "| Version | $VERSION_NAME ($VERSION_CODE) |"
             echo "| R8 full mode | enabled |"
             echo "| Resource shrinking | enabled |"
             echo "| Signing key | ${SIGNING_MODE:-unknown} |"
-            echo "| Signature | $( "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -m1 'SHA-256' | sed 's/^ *//' ) |"
+            echo "| Cert SHA-256 | \`$CERT_SHA256\` |"
+            echo "| APK SHA-256 | \`$APK_SHA256\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload signed APK
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: qrshare-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: ${{ env.RELEASE_APK }}
           retention-days: 90
 
       - name: Upload R8 mapping
@@ -174,8 +222,39 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: app/build/outputs/apk/release/app-release.apk
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          CHANGELOG="fastlane/metadata/android/en-US/changelogs/${VERSION_CODE}.txt"
+          {
+            echo "## QRshare ${VERSION_NAME}"
+            echo ""
+            if [ -f "$CHANGELOG" ]; then
+              cat "$CHANGELOG"
+              echo ""
+            fi
+            echo "### Build & Signature"
+            echo "- **APK:** ${APK_SIZE} (\`${APK_BYTES}\` bytes) · **SHA-256:** \`${APK_SHA256}\`"
+            echo "- **Signing certificate SHA-256:** \`${CERT_SHA256}\` (${SIGNING_MODE})"
+            if [ "${EPHEMERAL_SIGNING}" = "true" ]; then
+              echo "- **Note:** Signed with a per-run key because repository signing secrets are not set. Uninstall any previous build signed with a different key before installing."
+            fi
+          } > "$NOTES"
+
+          IS_PUBLISHED="$(gh release view "$RELEASE_TAG" --json isDraft --jq 'if .isDraft == false then "true" else "false" end' 2>/dev/null || echo "false")"
+          if [ "$IS_PUBLISHED" = "true" ]; then
+            if [[ "${GITHUB_REF}" == refs/tags/* ]] || [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+              gh release upload "$RELEASE_TAG" "$RELEASE_APK" --clobber
+              gh release edit "$RELEASE_TAG" --title "QRshare ${VERSION_NAME}" --notes-file "$NOTES"
+            else
+              echo "Release $RELEASE_TAG is already published; skipping automatic publish on branch push."
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" \
+              --title "QRshare ${VERSION_NAME}" \
+              --notes-file "$NOTES" \
+              "$RELEASE_APK"
+          fi
