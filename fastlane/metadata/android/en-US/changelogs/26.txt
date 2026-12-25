@@ -1,0 +1,10 @@
+* Fixed live camera scanning on portrait phones and added inverted (light-on-dark) scanning
+* Fixed Quick Settings tile launching on Android 14+
+* Fixed cold-start clipboard paste and stopped repeated Android 12+ paste toasts
+* Enforced logo-safe error correction in the widget and batch export
+* Added edge-to-edge system bar and keyboard insets across all screens
+* Offloaded QR rendering, gallery decoding, and logo processing off the UI thread
+* Hardened cloud backup exclusions, Base64 decoding, zlib inflation, and atomic history writes
+* Added calendar event, 2FA, contact organisation, and in-app file saving actions
+* Improved templates with Wi-Fi security picker, hidden-network toggle, and inline validation
+* Tapping a history item now loads its QR code back into the main screen

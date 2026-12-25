@@ -47,4 +47,18 @@ public class QrCapacityTest {
         assertFalse(QrCapacity.isTight(100, QrCapacity.ECC_M));
         assertTrue(QrCapacity.isTight(2200, QrCapacity.ECC_M));
     }
+
+    @Test
+    public void logoUpgradesEccToAtLeastQOrDropsLogoWhenTooLarge() {
+        assertTrue(QrCapacity.fitsWithLogo(1663));
+        assertFalse(QrCapacity.fitsWithLogo(1664));
+
+        assertEquals(QrCapacity.ECC_Q, QrCapacity.effectiveEcc(QrCapacity.ECC_L, 500, true));
+        assertEquals(QrCapacity.ECC_Q, QrCapacity.effectiveEcc(QrCapacity.ECC_M, 1000, true));
+        assertEquals(QrCapacity.ECC_H, QrCapacity.effectiveEcc(QrCapacity.ECC_H, 1000, true));
+        assertEquals(QrCapacity.ECC_Q, QrCapacity.effectiveEcc(QrCapacity.ECC_H, 1400, true));
+        assertEquals(QrCapacity.ECC_M, QrCapacity.effectiveEcc(QrCapacity.ECC_M, 2000, true));
+        assertEquals(-1, QrCapacity.effectiveEcc(QrCapacity.ECC_L, 3000, true));
+        assertEquals(QrCapacity.ECC_L, QrCapacity.effectiveEcc(QrCapacity.ECC_L, 500, false));
+    }
 }

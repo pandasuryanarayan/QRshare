@@ -51,7 +51,10 @@ public final class HistoryStore {
             String json = read(f);
             JSONArray array = new JSONArray(json);
             for (int i = 0; i < array.length(); i++) {
-                JSONObject o = array.getJSONObject(i);
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
                 String text = o.optString("text", "");
                 if (!text.isEmpty()) {
                     entries.add(new Entry(text, o.optString("kind", "text"), o.optLong("time", 0L)));
@@ -115,15 +118,30 @@ public final class HistoryStore {
             }
             array.put(o);
         }
+        File target = file(context);
+        File temp = new File(context.getFilesDir(), FILE_NAME + ".tmp");
         try {
-            FileOutputStream out = new FileOutputStream(file(context));
+            FileOutputStream out = new FileOutputStream(temp);
             try {
                 out.write(array.toString().getBytes(UTF8));
+                out.getFD().sync();
             } finally {
                 out.close();
             }
+            if (!temp.renameTo(target)) {
+                if (target.exists() && !target.delete()) {
+                    return;
+                }
+                if (!temp.renameTo(target)) {
+                    // Best effort cleanup below.
+                }
+            }
         } catch (IOException ignored) {
             // History is best effort; never surface a failure to the user.
+        } finally {
+            if (temp.exists() && !temp.delete()) {
+                // Best effort cleanup.
+            }
         }
     }
 

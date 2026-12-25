@@ -117,22 +117,99 @@ public final class Payloads {
         return sb.toString();
     }
 
+    /** Parses yyyy-MM-dd HH:mm or yyyyMMdd'T'HHmmss[Z] into an ICS timestamp, or "" if invalid. */
     static String icsDate(String input) {
         String s = nz(input);
         if (s.isEmpty()) {
             return "";
         }
-        SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
-        in.setLenient(false);
-        try {
-            Date parsed = in.parse(s);
-            if (parsed == null) {
-                return s;
-            }
-            return new SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US).format(parsed);
-        } catch (ParseException e) {
-            return s.replaceAll("[^0-9T]", "");
+        Date parsed = parseAnyEventDate(s);
+        if (parsed == null) {
+            return "";
         }
+        SimpleDateFormat out = new SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US);
+        out.setTimeZone(java.util.TimeZone.getDefault());
+        return out.format(parsed);
+    }
+
+    static Date parseAnyEventDate(String input) {
+        String s = nz(input);
+        if (s.isEmpty()) {
+            return null;
+        }
+        String[] patterns = {
+                "yyyy-MM-dd HH:mm",
+                "yyyyMMdd'T'HHmmss'Z'",
+                "yyyyMMdd'T'HHmmss",
+                "yyyyMMdd"
+        };
+        for (String pattern : patterns) {
+            SimpleDateFormat fmt = new SimpleDateFormat(pattern, Locale.US);
+            fmt.setLenient(false);
+            if (pattern.endsWith("'Z'")) {
+                fmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            }
+            try {
+                Date parsed = fmt.parse(s);
+                if (parsed != null && fmt.format(parsed).equals(s)) {
+                    return parsed;
+                }
+            } catch (ParseException ignored) {
+                // Try the next format.
+            }
+        }
+        return null;
+    }
+
+    public static long eventDateMillis(String icsValue) {
+        Date parsed = parseAnyEventDate(icsValue);
+        return parsed == null ? -1L : parsed.getTime();
+    }
+
+    public static boolean isValidEventDateInput(String input) {
+        String s = nz(input);
+        return s.isEmpty() || parseAnyEventDate(s) != null;
+    }
+
+    public static boolean isValidCoordinate(String value, double min, double max) {
+        String s = nz(value);
+        if (s.isEmpty()) {
+            return false;
+        }
+        try {
+            double d = Double.parseDouble(s);
+            return !Double.isNaN(d) && !Double.isInfinite(d) && d >= min && d <= max;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    public static boolean isValidAmount(String value) {
+        String s = nz(value);
+        if (s.isEmpty()) {
+            return true;
+        }
+        try {
+            double d = Double.parseDouble(s);
+            return !Double.isNaN(d) && !Double.isInfinite(d) && d > 0.0d;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    public static boolean isValidBase32(String value) {
+        String s = nz(value).replace(" ", "").replace("=", "").toUpperCase(Locale.US);
+        if (s.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= '2' && c <= '7');
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static String event(String title, String location, String start, String end) {
@@ -191,43 +268,44 @@ public final class Payloads {
         return sb.toString();
     }
 
-    /** The scheme of a payload, used for the history label. */
+    /** The scheme of a payload, used for the history label and action dispatch. */
     public static String schemeOf(String payload) {
         if (payload == null) {
             return "text";
         }
         String p = payload.trim();
-        if (p.startsWith("WIFI:")) {
-            return "wifi";
-        }
-        if (p.startsWith("BEGIN:VCARD")) {
-            return "contact";
-        }
-        if (p.startsWith("BEGIN:VEVENT")) {
-            return "event";
-        }
-        if (p.startsWith("upi://")) {
-            return "upi";
-        }
-        if (p.startsWith("otpauth://")) {
-            return "2fa";
-        }
-        if (p.startsWith("geo:")) {
-            return "location";
-        }
-        if (p.startsWith("mailto:")) {
-            return "email";
-        }
-        if (p.startsWith("sms:") || p.startsWith("smsto:")) {
-            return "sms";
-        }
-        if (p.startsWith("tel:")) {
-            return "phone";
-        }
         if (p.startsWith("QRZ1|")) {
             return "file";
         }
-        if (p.startsWith("http://") || p.startsWith("https://")) {
+        String lower = p.toLowerCase(Locale.US);
+        if (lower.startsWith("wifi:")) {
+            return "wifi";
+        }
+        if (lower.startsWith("begin:vcard")) {
+            return "contact";
+        }
+        if (lower.startsWith("begin:vevent")) {
+            return "event";
+        }
+        if (lower.startsWith("upi://")) {
+            return "upi";
+        }
+        if (lower.startsWith("otpauth://")) {
+            return "2fa";
+        }
+        if (lower.startsWith("geo:")) {
+            return "location";
+        }
+        if (lower.startsWith("mailto:")) {
+            return "email";
+        }
+        if (lower.startsWith("sms:") || lower.startsWith("smsto:")) {
+            return "sms";
+        }
+        if (lower.startsWith("tel:")) {
+            return "phone";
+        }
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
             return "link";
         }
         return "text";
@@ -239,7 +317,8 @@ public final class Payloads {
         if (payload == null) {
             return fields;
         }
-        String body = payload.startsWith("WIFI:") ? payload.substring(5) : payload;
+        String body = payload.length() >= 5 && payload.substring(0, 5).equalsIgnoreCase("WIFI:")
+                ? payload.substring(5) : payload;
         StringBuilder current = new StringBuilder();
         java.util.List<String> tokens = new java.util.ArrayList<>();
         boolean escaped = false;
@@ -279,24 +358,48 @@ public final class Payloads {
         return password == null ? "" : password;
     }
 
-    /** Reads one property out of a vCard payload, unescaping its value. */
+    /** Reads one property out of a vCard or VEVENT payload, unescaping its value in a single pass. */
     public static String vcardField(String payload, String key) {
-        if (payload == null || key == null) {
+        if (payload == null || key == null || key.isEmpty()) {
             return "";
         }
+        String upperKey = key.toUpperCase(Locale.US);
         String[] lines = payload.split("\r\n|\n|\r");
         for (String line : lines) {
-            if (line.startsWith(key + ":") || line.startsWith(key + ";")) {
+            String upperLine = line.toUpperCase(Locale.US);
+            if (upperLine.startsWith(upperKey + ":") || upperLine.startsWith(upperKey + ";")) {
                 int separator = line.indexOf(':');
                 if (separator < 0) {
                     return "";
                 }
-                return line.substring(separator + 1)
-                        .replace("\\n", "\n")
-                        .replace("\\,", ",")
-                        .replace("\\;", ";");
+                return unescapeVcard(line.substring(separator + 1));
             }
         }
         return "";
+    }
+
+    public static String eventField(String payload, String key) {
+        return vcardField(payload, key);
+    }
+
+    static String unescapeVcard(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length()) {
+                char next = value.charAt(++i);
+                if (next == 'n' || next == 'N') {
+                    sb.append('\n');
+                } else {
+                    sb.append(next);
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 }

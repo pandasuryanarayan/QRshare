@@ -10,7 +10,6 @@
             android:action="android.intent.action.VIEW"
             android:targetClass="com.wchung.qrshare.ScanActivity"
             android:targetPackage="com.wchung.qrshare" />
-        <categories android:name="android.shortcut.conversation" />
     </shortcut>
     <shortcut
         android:enabled="true"

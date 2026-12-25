@@ -1,13 +1,7 @@
-# ZXing has no reflection-based lookup in the paths we use, but its result
-# parsers are referenced by name in some builds; keep the public surface.
--keep class com.google.zxing.** { *; }
--dontwarn com.google.zxing.**
+# QRCodeReader and QRCodeWriter use no reflection, so R8 can strip all unused
+# barcode formats from com.google.zxing:core.
+# Manifest entry points (activities, receiver, service) are kept automatically
+# by AAPT-generated ProGuard rules.
 
-# Keep our activity entry points reachable from the manifest.
--keep class com.wchung.qrshare.MainActivity { *; }
--keep class com.wchung.qrshare.ScanActivity { *; }
--keep class com.wchung.qrshare.HistoryActivity { *; }
--keep class com.wchung.qrshare.QrTileService { *; }
-
-# Keep annotations that R8 would otherwise strip from the manifest merge.
+# Keep attributes useful for crash deobfuscation and annotations.
 -keepattributes *Annotation*, InnerClasses, Signature, SourceFile, LineNumberTable

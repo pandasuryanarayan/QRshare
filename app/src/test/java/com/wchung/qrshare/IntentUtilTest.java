@@ -59,4 +59,47 @@ public class IntentUtilTest {
         assertNull(IntentUtil.mimeOfFilePayload("nope"));
         assertNull(IntentUtil.unpackFile("nope"));
     }
+
+    @Test
+    public void sanitizesPipeInMimeHeader() {
+        String payload = IntentUtil.packFile("image/png|evil", new byte[]{1, 2, 3});
+        assertEquals("image/png/evil", IntentUtil.mimeOfFilePayload(payload));
+        assertArrayEquals(new byte[]{1, 2, 3}, IntentUtil.unpackFile(payload));
+    }
+
+    @Test
+    public void rejectsUnknownCodecAndBadPadding() {
+        assertNull(IntentUtil.unpackFile("QRZ1|text/plain|bz2|AAAA"));
+        assertNull(IntentUtil.unpackFile("QRZ1|text/plain|raw|AA=A"));
+    }
+
+    @Test
+    public void capsInflatedZipBombOutput() throws Exception {
+        byte[] huge = new byte[2 * 1024 * 1024 + 1024];
+        java.util.zip.Deflater deflater = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_COMPRESSION);
+        deflater.setInput(huge);
+        deflater.finish();
+        java.io.ByteArrayOutputStream compressed = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        while (!deflater.finished()) {
+            int n = deflater.deflate(buf);
+            if (n <= 0) {
+                break;
+            }
+            compressed.write(buf, 0, n);
+        }
+        deflater.end();
+        String payload = "QRZ1|application/octet-stream|gz|" + Base64Codec.encode(compressed.toByteArray());
+        assertNull(IntentUtil.unpackFile(payload));
+    }
+
+    @Test
+    public void mapsCommonMimeExtensions() {
+        assertEquals(".png", IntentUtil.extensionFor("image/png"));
+        assertEquals(".webp", IntentUtil.extensionFor("image/webp"));
+        assertEquals(".svg", IntentUtil.extensionFor("image/svg+xml"));
+        assertEquals(".csv", IntentUtil.extensionFor("text/csv"));
+        assertEquals(".txt", IntentUtil.extensionFor("text/plain"));
+        assertEquals(".bin", IntentUtil.extensionFor(null));
+    }
 }

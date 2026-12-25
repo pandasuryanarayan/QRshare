@@ -50,17 +50,17 @@ public final class BatchExport {
                 if (payload.trim().isEmpty()) {
                     continue;
                 }
-                if (!QrCapacity.fits(payload, QrCapacity.ECC_L)) {
-                    skipped++;
-                    continue;
-                }
-                int ecc = QrCapacity.pickEcc(eccIndex, QrCapacity.utf8Length(payload));
+                int length = QrCapacity.utf8Length(payload);
+                boolean useLogo = logo != null && QrCapacity.fitsWithLogo(length);
+                int ecc = QrCapacity.effectiveEcc(eccIndex, length, useLogo);
                 if (ecc < 0) {
                     skipped++;
                     continue;
                 }
+                Bitmap bitmap = null;
                 try {
-                    Bitmap bitmap = QrEngine.encode(payload, ecc, foreground, background, logo);
+                    bitmap = QrEngine.encode(payload, ecc, foreground, background,
+                            useLogo ? logo : null);
                     ByteArrayOutputStream png = new ByteArrayOutputStream();
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, png);
                     out.putNextEntry(new ZipEntry(String.format(
@@ -70,10 +70,20 @@ public final class BatchExport {
                     written++;
                 } catch (WriterException e) {
                     skipped++;
+                } finally {
+                    if (bitmap != null) {
+                        bitmap.recycle();
+                    }
                 }
             }
         } finally {
             out.close();
+        }
+        if (written == 0) {
+            if (zip.exists() && !zip.delete()) {
+                // Best effort cleanup.
+            }
+            return new Result(null, 0, skipped);
         }
         return new Result(zip, written, skipped);
     }

@@ -74,4 +74,24 @@ public final class QrCapacity {
     public static boolean fits(String text, int eccIndex) {
         return utf8Length(text) <= maxBytes(eccIndex);
     }
+
+    /** True when a payload still fits at ECC Q, leaving enough redundancy for a centre logo. */
+    public static boolean fitsWithLogo(int byteLength) {
+        return byteLength <= MAX_BYTES[ECC_Q];
+    }
+
+    /**
+     * Picks the effective ECC level for rendering. When a logo is requested and
+     * the payload fits at Q or higher, ECC is raised to at least Q so the centre
+     * plate stays recoverable; otherwise it falls back to normal {@link #pickEcc}.
+     */
+    public static int effectiveEcc(int requestedIndex, int byteLength, boolean hasLogo) {
+        if (hasLogo && fitsWithLogo(byteLength)) {
+            int chosen = pickEcc(Math.max(clamp(requestedIndex), ECC_Q), byteLength);
+            if (chosen >= ECC_Q) {
+                return chosen;
+            }
+        }
+        return pickEcc(requestedIndex, byteLength);
+    }
 }

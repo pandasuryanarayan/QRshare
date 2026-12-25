@@ -50,25 +50,42 @@ final class Base64Codec {
     }
 
     static byte[] decode(String text) {
+        if (text == null) {
+            throw new IllegalArgumentException("Base64 input is null");
+        }
         int length = text.length();
         if (length % 4 != 0) {
             throw new IllegalArgumentException("Invalid Base64 length");
         }
+        if (length == 0) {
+            return new byte[0];
+        }
         int padding = 0;
-        if (length > 0 && text.charAt(length - 1) == '=') {
+        if (text.charAt(length - 1) == '=') {
             padding++;
         }
-        if (length > 1 && text.charAt(length - 2) == '=') {
+        if (text.charAt(length - 2) == '=') {
             padding++;
         }
         int outLength = length / 4 * 3 - padding;
         byte[] out = new byte[outLength];
         int o = 0;
         for (int i = 0; i < length; i += 4) {
-            int c0 = indexOf(text.charAt(i));
-            int c1 = indexOf(text.charAt(i + 1));
-            int c2 = text.charAt(i + 2) == '=' ? 0 : indexOf(text.charAt(i + 2));
-            int c3 = text.charAt(i + 3) == '=' ? 0 : indexOf(text.charAt(i + 3));
+            boolean lastQuantum = (i + 4 == length);
+            char ch0 = text.charAt(i);
+            char ch1 = text.charAt(i + 1);
+            char ch2 = text.charAt(i + 2);
+            char ch3 = text.charAt(i + 3);
+            if (!lastQuantum && (ch0 == '=' || ch1 == '=' || ch2 == '=' || ch3 == '=')) {
+                throw new IllegalArgumentException("Unexpected Base64 padding");
+            }
+            if (ch0 == '=' || ch1 == '=' || (ch2 == '=' && ch3 != '=')) {
+                throw new IllegalArgumentException("Invalid Base64 padding");
+            }
+            int c0 = indexOf(ch0);
+            int c1 = indexOf(ch1);
+            int c2 = ch2 == '=' ? 0 : indexOf(ch2);
+            int c3 = ch3 == '=' ? 0 : indexOf(ch3);
             int n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
             if (o < outLength) {
                 out[o++] = (byte) ((n >> 16) & 0xFF);

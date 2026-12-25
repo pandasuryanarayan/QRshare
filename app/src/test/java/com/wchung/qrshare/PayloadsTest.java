@@ -88,4 +88,46 @@ public class PayloadsTest {
         assertEquals("link", Payloads.schemeOf("https://example.com"));
         assertEquals("text", Payloads.schemeOf("hello"));
     }
+
+    @Test
+    public void schemeOfIsCaseInsensitive() {
+        assertEquals("link", Payloads.schemeOf("HTTPS://EXAMPLE.COM"));
+        assertEquals("phone", Payloads.schemeOf("TEL:+919876543210"));
+        assertEquals("email", Payloads.schemeOf("MAILTO:a@b.com"));
+        assertEquals("wifi", Payloads.schemeOf("wifi:T:WPA;S:Home;P:pw;;"));
+        assertEquals("contact", Payloads.schemeOf("begin:vcard\r\nend:vcard"));
+        assertEquals("event", Payloads.schemeOf("begin:vevent\r\nend:vevent"));
+        assertEquals("2fa", Payloads.schemeOf("OTPAUTH://totp/x?secret=JBSWY3DPEHPK3PXP"));
+    }
+
+    @Test
+    public void vcardUnescapesInSinglePassAndReadsOrgCaseInsensitively() {
+        String card = Payloads.vcard("A\\nB;C,D", "+1", "a@b.com", "Acme Corp");
+        assertEquals("A\\nB;C,D", Payloads.vcardField(card, "fn"));
+        assertEquals("Acme Corp", Payloads.vcardField(card, "ORG"));
+        assertEquals("line1\nline2", Payloads.unescapeVcard("line1\\nline2"));
+        assertEquals("\\n", Payloads.unescapeVcard("\\\\n"));
+    }
+
+    @Test
+    public void eventDateRejectsGarbageAndParsesUtc() {
+        assertEquals("", Payloads.icsDate("not-a-date"));
+        assertTrue(Payloads.eventDateMillis("20260131T093000Z") > 0L);
+        assertTrue(Payloads.eventDateMillis("2026-01-31 09:30") > 0L);
+        assertEquals(-1L, Payloads.eventDateMillis("2026-99-99 99:99"));
+        assertTrue(Payloads.isValidEventDateInput(""));
+        assertTrue(Payloads.isValidEventDateInput("2026-01-31 09:30"));
+    }
+
+    @Test
+    public void validatesCoordinatesAmountsAndBase32() {
+        assertTrue(Payloads.isValidCoordinate("12.9716", -90, 90));
+        assertTrue(!Payloads.isValidCoordinate("95", -90, 90));
+        assertTrue(!Payloads.isValidCoordinate("abc", -180, 180));
+        assertTrue(Payloads.isValidAmount(""));
+        assertTrue(Payloads.isValidAmount("125.50"));
+        assertTrue(!Payloads.isValidAmount("-5"));
+        assertTrue(Payloads.isValidBase32("JBSW Y3DP EHPK 3PXP"));
+        assertTrue(!Payloads.isValidBase32("1234567890"));
+    }
 }

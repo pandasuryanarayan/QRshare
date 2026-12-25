@@ -186,6 +186,9 @@ public final class IntentUtil {
 
     /** Compresses and base64s a file so more of it fits inside the symbol. */
     static String packFile(String mime, byte[] bytes) {
+        String safeMime = (mime == null || mime.trim().isEmpty())
+                ? "application/octet-stream"
+                : mime.replace('|', '/').trim();
         byte[] body = bytes;
         String codec = "raw";
         byte[] deflated = deflate(bytes);
@@ -194,7 +197,7 @@ public final class IntentUtil {
             codec = "gz";
         }
         String encoded = Base64Codec.encode(body);
-        return FILE_PREFIX + mime + "|" + codec + "|" + encoded;
+        return FILE_PREFIX + safeMime + "|" + codec + "|" + encoded;
     }
 
     public static boolean isFilePayload(String payload) {
@@ -212,9 +215,13 @@ public final class IntentUtil {
         if (parts == null) {
             return null;
         }
+        String codec = parts[1];
+        if (!"gz".equals(codec) && !"raw".equals(codec)) {
+            return null;
+        }
         try {
             byte[] body = Base64Codec.decode(parts[2]);
-            return "gz".equals(parts[1]) ? inflate(body) : body;
+            return "gz".equals(codec) ? inflate(body) : body;
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -269,14 +276,20 @@ public final class IntentUtil {
             Inflater inflater = new Inflater();
             try {
                 inflater.setInput(input);
-                ByteArrayOutputStream out = new ByteArrayOutputStream(input.length * 3);
+                ByteArrayOutputStream out = new ByteArrayOutputStream(
+                        Math.min(MAX_READ, Math.max(64, input.length * 3)));
                 byte[] buffer = new byte[4096];
+                int total = 0;
                 while (!inflater.finished()) {
                     int written = inflater.inflate(buffer);
                     if (written <= 0) {
                         if (inflater.needsInput() || inflater.needsDictionary()) {
                             break;
                         }
+                    }
+                    total += written;
+                    if (total > MAX_READ) {
+                        return null;
                     }
                     out.write(buffer, 0, written);
                 }
@@ -287,6 +300,47 @@ public final class IntentUtil {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    public static String extensionFor(String mime) {
+        String m = mime == null ? "" : mime.toLowerCase(Locale.US);
+        if (m.contains("png")) {
+            return ".png";
+        }
+        if (m.contains("jpeg") || m.contains("jpg")) {
+            return ".jpg";
+        }
+        if (m.contains("webp")) {
+            return ".webp";
+        }
+        if (m.contains("gif")) {
+            return ".gif";
+        }
+        if (m.contains("svg")) {
+            return ".svg";
+        }
+        if (m.contains("pdf")) {
+            return ".pdf";
+        }
+        if (m.contains("json")) {
+            return ".json";
+        }
+        if (m.contains("xml")) {
+            return ".xml";
+        }
+        if (m.contains("html")) {
+            return ".html";
+        }
+        if (m.contains("csv")) {
+            return ".csv";
+        }
+        if (m.contains("zip")) {
+            return ".zip";
+        }
+        if (m.startsWith("text/")) {
+            return ".txt";
+        }
+        return ".bin";
     }
 
     static String formatSize(int bytes) {

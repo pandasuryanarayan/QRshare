@@ -56,10 +56,18 @@ public class QrWidget extends AppWidgetProvider {
 
         HistoryStore.Entry latest = entries.get(0);
         try {
-            Bitmap bitmap = QrEngine.encode(latest.text,
-                    QrCapacity.pickEcc(QrCapacity.ECC_M, QrCapacity.utf8Length(latest.text)),
+            int length = QrCapacity.utf8Length(latest.text);
+            Bitmap logo = QrStyle.logo(context);
+            boolean useLogo = logo != null && QrCapacity.fitsWithLogo(length);
+            int ecc = QrCapacity.effectiveEcc(QrStyle.ecc(context), length, useLogo);
+            if (ecc < 0) {
+                views.setViewVisibility(R.id.widget_image, View.GONE);
+                views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
+                return views;
+            }
+            Bitmap bitmap = QrEngine.encode(latest.text, ecc,
                     QrStyle.foreground(context), QrStyle.background(context),
-                    QrStyle.logo(context), QrEngine.WIDGET_SIZE);
+                    useLogo ? logo : null, QrEngine.WIDGET_SIZE);
             views.setViewVisibility(R.id.widget_image, View.VISIBLE);
             views.setViewVisibility(R.id.widget_empty, View.GONE);
             views.setImageViewBitmap(R.id.widget_image, bitmap);

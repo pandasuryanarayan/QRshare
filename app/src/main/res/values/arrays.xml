@@ -65,4 +65,9 @@
         <item>Black</item>
         <item>Ink</item>
     </string-array>
+    <string-array name="wifi_security_options">
+        <item>WPA</item>
+        <item>WEP</item>
+        <item>nopass</item>
+    </string-array>
 </resources>

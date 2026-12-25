@@ -1,12 +1,13 @@
 package com.wchung.qrshare;
 
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -36,21 +37,34 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.zxing.NotFoundException;
 import com.google.zxing.WriterException;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String PREFS = "qrshare";
-    private static final String PREF_ECC = "ecc";
+    private static final String STATE_PAGES = "state_pages";
+    private static final String STATE_PAGE_INDEX = "state_page_index";
+    private static final String STATE_LAST_RECORDED = "state_last_recorded";
+    private static final int MAX_STATE_CHARS = 200_000;
+
     private static final long RENDER_DELAY_MS = 180L;
     private static final long CACHE_MAX_AGE_MS = 60L * 60L * 1000L;
 
@@ -76,20 +90,40 @@ public class MainActivity extends AppCompatActivity {
     private int eccIndex = QrCapacity.DEFAULT_ECC;
     private Bitmap currentBitmap;
     private String lastRecorded;
+    private boolean pendingClipboardPaste;
+    private byte[] pendingDocBytes;
+    private boolean pendingDocRecordHistory;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable renderTask = this::render;
+    private final ExecutorService workExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicInteger renderGeneration = new AtomicInteger();
 
     private ActivityResultLauncher<Intent> scanLauncher;
+    private ActivityResultLauncher<Intent> historyLauncher;
     private ActivityResultLauncher<String> logoLauncher;
+    private ActivityResultLauncher<Intent> createDocLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
+
+        boolean night = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightNavigationBars(!night);
+        }
 
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
+
+        View root = findViewById(R.id.main);
+        applyInsets(toolbar, root);
 
         input = findViewById(R.id.qr_subtitle);
         qrView = findViewById(R.id.image_view_qr);
@@ -99,8 +133,7 @@ public class MainActivity extends AppCompatActivity {
         pagerBar = findViewById(R.id.pager_bar);
         pageView = findViewById(R.id.tv_page);
 
-        eccIndex = getSharedPreferences(PREFS, MODE_PRIVATE)
-                .getInt(PREF_ECC, QrCapacity.DEFAULT_ECC);
+        eccIndex = QrStyle.ecc(this);
 
         scanLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
@@ -108,7 +141,18 @@ public class MainActivity extends AppCompatActivity {
                     if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                         String text = result.getData().getStringExtra(ScanActivity.EXTRA_RESULT);
                         if (text != null) {
-                            input.setText(text);
+                            setSingleText(text);
+                        }
+                    }
+                });
+
+        historyLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == RESULT_OK && result.getData() != null) {
+                        String text = result.getData().getStringExtra(HistoryActivity.EXTRA_SELECTED);
+                        if (text != null) {
+                            setSingleText(text);
                         }
                     }
                 });
@@ -119,11 +163,36 @@ public class MainActivity extends AppCompatActivity {
                     if (uri == null) {
                         return;
                     }
-                    try {
-                        QrStyle.setLogo(this, uri);
-                        render();
-                    } catch (IOException e) {
-                        toast(getString(R.string.logo_failed));
+                    final Context appContext = getApplicationContext();
+                    runWork(() -> {
+                        try {
+                            QrStyle.setLogo(appContext, uri);
+                            QrWidget.refresh(appContext);
+                            handler.post(() -> {
+                                if (!isFinishing() && !isDestroyed()) {
+                                    render();
+                                }
+                            });
+                        } catch (IOException e) {
+                            handler.post(() -> {
+                                if (!isFinishing() && !isDestroyed()) {
+                                    toast(getString(R.string.logo_failed));
+                                }
+                            });
+                        }
+                    });
+                });
+
+        createDocLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    byte[] bytes = pendingDocBytes;
+                    boolean record = pendingDocRecordHistory;
+                    pendingDocBytes = null;
+                    pendingDocRecordHistory = false;
+                    if (result.getResultCode() == RESULT_OK && result.getData() != null
+                            && result.getData().getData() != null && bytes != null) {
+                        writeDocument(result.getData().getData(), bytes, record);
                     }
                 });
 
@@ -146,13 +215,99 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (!pages.isEmpty() && pageIndex >= 0 && pageIndex < pages.size()) {
+                    pages.set(pageIndex, s.toString());
+                }
                 handler.removeCallbacks(renderTask);
                 handler.postDelayed(renderTask, RENDER_DELAY_MS);
             }
         });
 
-        cleanupCache();
-        handleIntent(getIntent());
+        runWork(this::cleanupCache);
+
+        if (savedInstanceState != null) {
+            restoreState(savedInstanceState);
+        } else {
+            handleIntent(getIntent());
+        }
+    }
+
+    private void applyInsets(Toolbar toolbar, View root) {
+        ViewCompat.setOnApplyWindowInsetsListener(toolbar, (v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(0, insets.top, 0, 0);
+            return windowInsets;
+        });
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout()
+                            | WindowInsetsCompat.Type.ime());
+            v.setPadding(insets.left, 0, insets.right, insets.bottom);
+            return windowInsets;
+        });
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (!pages.isEmpty() && pageIndex >= 0 && pageIndex < pages.size()) {
+            pages.set(pageIndex, input.getText().toString());
+        }
+        int totalChars = 0;
+        for (String p : pages) {
+            totalChars += p.length();
+        }
+        if (totalChars <= MAX_STATE_CHARS) {
+            outState.putStringArrayList(STATE_PAGES, new ArrayList<>(pages));
+            outState.putInt(STATE_PAGE_INDEX, pageIndex);
+        }
+        if (lastRecorded != null && lastRecorded.length() <= MAX_STATE_CHARS / 2) {
+            outState.putString(STATE_LAST_RECORDED, lastRecorded);
+        }
+    }
+
+    private void restoreState(Bundle savedInstanceState) {
+        ArrayList<String> savedPages = savedInstanceState.getStringArrayList(STATE_PAGES);
+        pages.clear();
+        if (savedPages != null && !savedPages.isEmpty()) {
+            pages.addAll(savedPages);
+            pageIndex = Math.max(0, Math.min(pages.size() - 1,
+                    savedInstanceState.getInt(STATE_PAGE_INDEX, 0)));
+            lastRecorded = savedInstanceState.getString(STATE_LAST_RECORDED);
+            applyPage();
+        } else {
+            pages.add("");
+            pageIndex = 0;
+            lastRecorded = savedInstanceState.getString(STATE_LAST_RECORDED);
+            updatePager();
+        }
+    }
+
+    @Override
+    protected void onRestoreInstanceState(@NonNull Bundle savedInstanceState) {
+        super.onRestoreInstanceState(savedInstanceState);
+        String restored = input.getText().toString();
+        if (pages.size() == 1 && !restored.equals(pages.get(0))) {
+            pages.set(0, restored);
+        }
+        render();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            return;
+        }
+        // On Android 10+, clipboard contents are only readable once the window has focus.
+        if (pendingClipboardPaste) {
+            pendingClipboardPaste = false;
+            pasteFromClipboard();
+        } else {
+            updateClipboardOffer(input.getText().toString());
+        }
     }
 
     @Override
@@ -171,6 +326,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(renderTask);
+        renderGeneration.incrementAndGet();
+        workExecutor.shutdown();
         super.onDestroy();
     }
 
@@ -181,7 +338,17 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (intent.getBooleanExtra("from_clipboard", false)) {
-            pasteFromClipboard();
+            if (hasWindowFocus()) {
+                pasteFromClipboard();
+            } else {
+                pendingClipboardPaste = true;
+                if (pages.isEmpty()) {
+                    pages.add("");
+                    pageIndex = 0;
+                    updatePager();
+                    render();
+                }
+            }
             return;
         }
         String action = intent.getAction();
@@ -198,62 +365,102 @@ public class MainActivity extends AppCompatActivity {
         }
 
         // A shared picture is almost always a screenshot of a code: read it,
-        // rather than stuffing the image itself into a symbol.
+        // and never fall through to Base64-packing the photo into the EditText.
         if (Intent.ACTION_SEND.equals(action) && intent.getType() != null
                 && intent.getType().startsWith("image/")) {
             Uri uri = IntentUtil.streamOf(intent);
-            if (uri != null && decodeSharedImage(uri)) {
-                return;
-            }
-        }
-
-        try {
-            List<IntentUtil.Item> items = IntentUtil.readShared(this, intent);
-            pages.clear();
-            for (IntentUtil.Item item : items) {
-                pages.add(item.text);
-            }
             if (pages.isEmpty()) {
                 pages.add("");
-                toast(getString(R.string.unreadable_data));
-            } else if (pages.size() > 1) {
-                toast(getString(R.string.multiple_items_fmt, pages.size()));
+                pageIndex = 0;
+                updatePager();
+                render();
             }
-            pageIndex = 0;
-            applyPage();
-        } catch (IOException | SecurityException e) {
-            pages.clear();
-            pages.add("");
-            applyPage();
-            toast(getString(R.string.unreadable_data));
+            if (uri != null) {
+                decodeSharedImage(uri);
+            } else {
+                toast(getString(R.string.unreadable_data));
+            }
+            return;
         }
+
+        final Context appContext = getApplicationContext();
+        final Intent sharedIntent = new Intent(intent);
+        runWork(() -> {
+            try {
+                List<IntentUtil.Item> items = IntentUtil.readShared(appContext, sharedIntent);
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    pages.clear();
+                    for (IntentUtil.Item item : items) {
+                        pages.add(item.text);
+                    }
+                    if (pages.isEmpty()) {
+                        pages.add("");
+                        toast(getString(R.string.unreadable_data));
+                    } else if (pages.size() > 1) {
+                        toast(getString(R.string.multiple_items_fmt, pages.size()));
+                    }
+                    pageIndex = 0;
+                    applyPage();
+                });
+            } catch (IOException | SecurityException e) {
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    pages.clear();
+                    pages.add("");
+                    pageIndex = 0;
+                    applyPage();
+                    toast(getString(R.string.unreadable_data));
+                });
+            }
+        });
     }
 
-    private boolean decodeSharedImage(Uri uri) {
-        try {
-            String decoded = QrEngine.decodeUri(this, uri);
-            pages.clear();
-            pages.add(decoded);
-            pageIndex = 0;
-            applyPage();
-            return true;
-        } catch (NotFoundException e) {
-            toast(getString(R.string.scan_no_code));
-            return false;
-        } catch (IOException | SecurityException e) {
-            toast(getString(R.string.unreadable_data));
-            return false;
-        }
+    private void decodeSharedImage(Uri uri) {
+        final Context appContext = getApplicationContext();
+        runWork(() -> {
+            try {
+                String decoded = QrEngine.decodeUri(appContext, uri);
+                handler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        setSingleText(decoded);
+                    }
+                });
+            } catch (NotFoundException e) {
+                handler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        toast(getString(R.string.scan_no_code));
+                    }
+                });
+            } catch (IOException | SecurityException e) {
+                handler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        toast(getString(R.string.unreadable_data));
+                    }
+                });
+            }
+        });
+    }
+
+    private void setSingleText(String text) {
+        pages.clear();
+        pages.add(text == null ? "" : text);
+        pageIndex = 0;
+        applyPage();
     }
 
     private void applyPage() {
         updatePager();
         String text = pages.isEmpty() ? "" : pages.get(pageIndex);
+        handler.removeCallbacks(renderTask);
         if (!text.contentEquals(input.getText())) {
             input.setText(text);
-        } else {
-            render();
         }
+        render();
     }
 
     private void updatePager() {
@@ -273,6 +480,7 @@ public class MainActivity extends AppCompatActivity {
         if (target == pageIndex) {
             return;
         }
+        pages.set(pageIndex, input.getText().toString());
         pageIndex = target;
         applyPage();
     }
@@ -282,10 +490,22 @@ public class MainActivity extends AppCompatActivity {
         if (text == null) {
             return;
         }
-        pages.clear();
-        pages.add(text);
-        pageIndex = 0;
-        applyPage();
+        setSingleText(text);
+    }
+
+    private boolean hasClipboardText() {
+        ClipboardManager clipboard =
+                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null || !clipboard.hasPrimaryClip()) {
+            return false;
+        }
+        ClipDescription description = clipboard.getPrimaryClipDescription();
+        if (description == null) {
+            return false;
+        }
+        return description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)
+                || description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+                || description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST);
     }
 
     private String readClipboard() {
@@ -309,6 +529,7 @@ public class MainActivity extends AppCompatActivity {
         updateClipboardOffer(text);
 
         if (text.trim().isEmpty()) {
+            renderGeneration.incrementAndGet();
             currentBitmap = null;
             qrView.setImageDrawable(null);
             showPlaceholder(R.string.qr_placeholder);
@@ -317,9 +538,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         int length = QrCapacity.utf8Length(text);
-        int ecc = QrCapacity.pickEcc(eccIndex, length);
-
-        if (ecc < 0) {
+        int baseEcc = QrCapacity.pickEcc(eccIndex, length);
+        if (baseEcc < 0) {
+            renderGeneration.incrementAndGet();
             currentBitmap = null;
             qrView.setImageDrawable(null);
             showPlaceholder(R.string.qr_placeholder_too_large);
@@ -330,36 +551,49 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        Bitmap logo = QrStyle.logo(this);
-        if (logo != null) {
-            int withLogo = QrCapacity.pickEcc(QrCapacity.ECC_Q, length);
-            if (withLogo >= QrCapacity.ECC_Q) {
-                ecc = Math.max(ecc, withLogo);
-            } else {
-                // No headroom for a logo at this size; the code wins.
-                logo = null;
-            }
-        }
+        final int generation = renderGeneration.incrementAndGet();
+        final int requestedEcc = eccIndex;
+        final int foreground = QrStyle.foreground(this);
+        final int background = QrStyle.background(this);
+        final boolean hasLogoFile = QrStyle.hasLogo(this);
+        final Context appContext = getApplicationContext();
 
-        try {
-            currentBitmap = QrEngine.encode(text, ecc, QrStyle.foreground(this),
-                    QrStyle.background(this), logo);
-            placeholder.setVisibility(View.GONE);
-            qrView.setVisibility(View.VISIBLE);
-            qrView.setImageBitmap(currentBitmap);
-            boolean tight = QrCapacity.isTight(length, ecc);
-            budgetView.setTextColor(ContextCompat.getColor(this,
-                    tight ? R.color.budget_warn : R.color.budget_ok));
-            budgetView.setText(getString(R.string.budget_fmt,
-                    IntentUtil.formatSize(length),
-                    IntentUtil.formatSize(QrCapacity.maxBytes(ecc)),
-                    getString(R.string.ecc_short, QrCapacity.name(ecc))));
-        } catch (WriterException e) {
-            currentBitmap = null;
-            qrView.setImageDrawable(null);
-            showPlaceholder(R.string.qr_placeholder_too_large);
-            toast(getString(R.string.data_too_large));
-        }
+        runWork(() -> {
+            Bitmap logo = hasLogoFile ? QrStyle.logo(appContext) : null;
+            boolean useLogo = logo != null && QrCapacity.fitsWithLogo(length);
+            int ecc = QrCapacity.effectiveEcc(requestedEcc, length, useLogo);
+            try {
+                Bitmap bitmap = QrEngine.encode(text, ecc, foreground, background,
+                        useLogo ? logo : null);
+                handler.post(() -> {
+                    if (generation != renderGeneration.get() || isFinishing() || isDestroyed()) {
+                        bitmap.recycle();
+                        return;
+                    }
+                    currentBitmap = bitmap;
+                    placeholder.setVisibility(View.GONE);
+                    qrView.setVisibility(View.VISIBLE);
+                    qrView.setImageBitmap(currentBitmap);
+                    boolean tight = QrCapacity.isTight(length, ecc);
+                    budgetView.setTextColor(ContextCompat.getColor(this,
+                            tight ? R.color.budget_warn : R.color.budget_ok));
+                    budgetView.setText(getString(R.string.budget_fmt,
+                            IntentUtil.formatSize(length),
+                            IntentUtil.formatSize(QrCapacity.maxBytes(ecc)),
+                            getString(R.string.ecc_short, QrCapacity.name(ecc))));
+                });
+            } catch (WriterException e) {
+                handler.post(() -> {
+                    if (generation != renderGeneration.get() || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    currentBitmap = null;
+                    qrView.setImageDrawable(null);
+                    showPlaceholder(R.string.qr_placeholder_too_large);
+                    toast(getString(R.string.data_too_large));
+                });
+            }
+        });
     }
 
     private void showPlaceholder(int textRes) {
@@ -369,7 +603,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateClipboardOffer(String text) {
-        boolean show = text.trim().isEmpty() && readClipboard() != null;
+        boolean show = text.trim().isEmpty() && hasClipboardText();
         clipboardButton.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
@@ -433,11 +667,16 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.action_templates) {
-            TemplateDialog.show(this, payload -> input.setText(payload));
+            TemplateDialog.show(this, this::setSingleText);
             return true;
         }
         if (id == R.id.action_use) {
-            PayloadActions.perform(this, input.getText().toString());
+            String text = input.getText().toString();
+            if (IntentUtil.isFilePayload(text)) {
+                savePackedFile(text);
+            } else {
+                PayloadActions.perform(this, text);
+            }
             return true;
         }
         if (id == R.id.action_style) {
@@ -449,7 +688,7 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.action_history) {
-            startActivity(new Intent(this, HistoryActivity.class));
+            historyLauncher.launch(new Intent(this, HistoryActivity.class));
             return true;
         }
         if (id == R.id.action_save) {
@@ -485,7 +724,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void setEcc(int index) {
         eccIndex = QrCapacity.clamp(index);
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(PREF_ECC, eccIndex).apply();
+        QrStyle.setEcc(this, eccIndex);
+        QrWidget.refresh(this);
         invalidateOptionsMenu();
         render();
     }
@@ -550,7 +790,9 @@ public class MainActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.style_foreground)
                 .setItems(R.array.swatch_names, (dialog, which) -> {
-                    applyColors(SWATCH_COLORS[which], QrStyle.background(this));
+                    if (which >= 0 && which < SWATCH_COLORS.length) {
+                        applyColors(SWATCH_COLORS[which], QrStyle.background(this));
+                    }
                 })
                 .setNegativeButton(R.string.cancel, null)
                 .show();
@@ -560,7 +802,9 @@ public class MainActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.style_background)
                 .setItems(R.array.background_names, (dialog, which) -> {
-                    applyColors(QrStyle.foreground(this), BACKGROUND_COLORS[which]);
+                    if (which >= 0 && which < BACKGROUND_COLORS.length) {
+                        applyColors(QrStyle.foreground(this), BACKGROUND_COLORS[which]);
+                    }
                 })
                 .setNegativeButton(R.string.cancel, null)
                 .show();
@@ -571,12 +815,17 @@ public class MainActivity extends AppCompatActivity {
         if (!QrEngine.hasEnoughContrast(foreground, background)) {
             toast(getString(R.string.style_low_contrast));
         }
+        QrWidget.refresh(this);
         render();
     }
 
     private void pickLogo() {
+        if (!QrStyle.hasLogo(this)) {
+            logoLauncher.launch("image/*");
+            return;
+        }
         String[] items = {
-                getString(R.string.style_logo_add),
+                getString(R.string.style_logo_change),
                 getString(R.string.style_logo_remove)
         };
         new AlertDialog.Builder(this)
@@ -586,6 +835,7 @@ public class MainActivity extends AppCompatActivity {
                         logoLauncher.launch("image/*");
                     } else {
                         QrStyle.clearLogo(this);
+                        QrWidget.refresh(this);
                         render();
                     }
                 })
@@ -608,10 +858,21 @@ public class MainActivity extends AppCompatActivity {
                 .setView(box)
                 .setPositiveButton(R.string.batch_generate, (dialog, which) -> {
                     List<String> entries = new ArrayList<>();
+                    int dropped = 0;
                     for (String line : box.getText().toString().split("\n")) {
-                        if (!line.trim().isEmpty() && entries.size() < BatchExport.MAX_ENTRIES) {
-                            entries.add(line.trim());
+                        String trimmed = line.trim();
+                        if (trimmed.isEmpty()) {
+                            continue;
                         }
+                        if (entries.size() < BatchExport.MAX_ENTRIES) {
+                            entries.add(trimmed);
+                        } else {
+                            dropped++;
+                        }
+                    }
+                    if (dropped > 0) {
+                        toast(getString(R.string.batch_truncated,
+                                BatchExport.MAX_ENTRIES, dropped));
                     }
                     if (!entries.isEmpty()) {
                         exportBatch(entries);
@@ -625,29 +886,36 @@ public class MainActivity extends AppCompatActivity {
         final int ecc = eccIndex;
         final int foreground = QrStyle.foreground(this);
         final int background = QrStyle.background(this);
-        final Bitmap logo = QrStyle.logo(this);
         final Context context = getApplicationContext();
 
-        new Thread(() -> {
+        runWork(() -> {
+            Bitmap logo = QrStyle.logo(context);
             String message;
             File file = null;
             try {
                 BatchExport.Result result = BatchExport.export(context, entries, ecc,
                         foreground, background, logo);
                 file = result.file;
-                message = getString(R.string.batch_done, result.written, result.skipped);
+                if (result.written == 0) {
+                    message = getString(R.string.batch_empty);
+                } else {
+                    message = getString(R.string.batch_done, result.written, result.skipped);
+                }
             } catch (IOException e) {
                 message = getString(R.string.batch_failed);
             }
             final String finalMessage = message;
             final File finalFile = file;
-            runOnUiThread(() -> {
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
                 toast(finalMessage);
                 if (finalFile != null) {
                     shareFile(finalFile, "application/zip");
                 }
             });
-        }).start();
+        });
     }
 
     private void shareFile(File file, String mime) {
@@ -672,6 +940,7 @@ public class MainActivity extends AppCompatActivity {
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text));
             toast(getString(R.string.copied));
+            recordHistory();
         }
     }
 
@@ -688,6 +957,7 @@ public class MainActivity extends AppCompatActivity {
                 clipboard.setPrimaryClip(ClipData.newUri(getContentResolver(),
                         getString(R.string.app_name), uri));
                 toast(getString(R.string.copied));
+                recordHistory();
             }
         } catch (IOException e) {
             toast(getString(R.string.save_failed));
@@ -717,19 +987,22 @@ public class MainActivity extends AppCompatActivity {
             toast(getString(R.string.nothing_to_share));
             return;
         }
+        String name = "qrshare_" + System.currentTimeMillis() + ".png";
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            toast(getString(R.string.save_unsupported));
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            currentBitmap.compress(Bitmap.CompressFormat.PNG, 100, png);
+            launchCreateDocument(png.toByteArray(), "image/png", name, true);
             return;
         }
-        String name = "qrshare_" + System.currentTimeMillis() + ".png";
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
         values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
         values.put(MediaStore.Images.Media.RELATIVE_PATH,
                 Environment.DIRECTORY_PICTURES + "/QRshare");
+        Uri uri = null;
         OutputStream out = null;
         try {
-            Uri uri = getContentResolver()
+            uri = getContentResolver()
                     .insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
             if (uri == null) {
                 toast(getString(R.string.save_failed));
@@ -737,6 +1010,7 @@ public class MainActivity extends AppCompatActivity {
             }
             out = getContentResolver().openOutputStream(uri);
             if (out == null) {
+                getContentResolver().delete(uri, null, null);
                 toast(getString(R.string.save_failed));
                 return;
             }
@@ -744,6 +1018,13 @@ public class MainActivity extends AppCompatActivity {
             toast(getString(R.string.saved_to_gallery));
             recordHistory();
         } catch (IOException | SecurityException e) {
+            if (uri != null) {
+                try {
+                    getContentResolver().delete(uri, null, null);
+                } catch (Exception ignored) {
+                    // Best effort cleanup.
+                }
+            }
             toast(getString(R.string.save_failed));
         } finally {
             if (out != null) {
@@ -753,6 +1034,65 @@ public class MainActivity extends AppCompatActivity {
                     // Already reported or irrelevant.
                 }
             }
+        }
+    }
+
+    private void savePackedFile(String payload) {
+        byte[] bytes = IntentUtil.unpackFile(payload);
+        String mime = IntentUtil.mimeOfFilePayload(payload);
+        if (bytes == null) {
+            toast(getString(R.string.file_save_failed));
+            return;
+        }
+        String fileName = "qrshare_" + System.currentTimeMillis() + IntentUtil.extensionFor(mime);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            boolean saved = PayloadActions.saveToDownloads(this, bytes, fileName, mime);
+            toast(getString(saved ? R.string.file_saved_downloads : R.string.file_save_failed));
+            if (saved) {
+                recordHistory();
+            }
+            return;
+        }
+        launchCreateDocument(bytes,
+                mime == null || mime.isEmpty() ? "application/octet-stream" : mime,
+                fileName, false);
+    }
+
+    private void launchCreateDocument(byte[] bytes, String mime, String fileName,
+                                      boolean recordOnSuccess) {
+        pendingDocBytes = bytes;
+        pendingDocRecordHistory = recordOnSuccess;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mime);
+        intent.putExtra(Intent.EXTRA_TITLE, fileName);
+        try {
+            createDocLauncher.launch(intent);
+        } catch (Exception e) {
+            pendingDocBytes = null;
+            pendingDocRecordHistory = false;
+            toast(getString(R.string.save_failed));
+        }
+    }
+
+    private void writeDocument(Uri uri, byte[] bytes, boolean record) {
+        try {
+            OutputStream out = getContentResolver().openOutputStream(uri);
+            if (out == null) {
+                toast(getString(R.string.save_failed));
+                return;
+            }
+            try {
+                out.write(bytes);
+            } finally {
+                out.close();
+            }
+            toast(getString(record ? R.string.saved_to_gallery : R.string.file_saved));
+            if (record) {
+                recordHistory();
+            }
+        } catch (IOException | SecurityException e) {
+            toast(getString(record ? R.string.save_failed : R.string.file_save_failed));
         }
     }
 
@@ -782,6 +1122,14 @@ public class MainActivity extends AppCompatActivity {
             if (file.lastModified() < cutoff && !file.delete()) {
                 // Best effort only.
             }
+        }
+    }
+
+    private void runWork(Runnable task) {
+        try {
+            workExecutor.execute(task);
+        } catch (RejectedExecutionException ignored) {
+            // Activity is shutting down.
         }
     }
 

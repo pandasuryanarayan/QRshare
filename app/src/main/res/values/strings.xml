@@ -33,7 +33,6 @@
     <!-- Toasts -->
     <string name="copied">Copied</string>
     <string name="saved_to_gallery">Saved to gallery</string>
-    <string name="save_unsupported">Saving needs Android 10 or newer — use Share instead</string>
     <string name="save_failed">Could not save the image</string>
     <string name="file_saved">File saved</string>
     <string name="file_save_failed">Could not save the file</string>
@@ -119,4 +118,49 @@
     <string name="shortcut_scan_long">Scan a QR code</string>
     <string name="shortcut_clipboard">Paste</string>
     <string name="shortcut_clipboard_long">Make a QR from the clipboard</string>
+
+    <!-- Accessibility & pagination -->
+    <string name="page_prev">Previous item</string>
+    <string name="page_next">Next item</string>
+    <string name="page_prev_glyph" translatable="false">‹</string>
+    <string name="page_next_glyph" translatable="false">›</string>
+    <string name="copy_image">Copy image</string>
+
+    <!-- Additional actions & states -->
+    <string name="scan_camera_unavailable">Camera unavailable — use From image instead</string>
+    <string name="action_event">Add event</string>
+    <string name="action_2fa">Open authenticator</string>
+    <string name="action_save_file">Save file</string>
+    <string name="no_app_for_action">No app found to handle this code</string>
+    <string name="batch_truncated">Only the first %1$d entries will be exported (%2$d skipped)</string>
+    <string name="batch_empty">No codes could be generated</string>
+    <string name="history_show_qr">Show QR code</string>
+    <string name="history_copy">Copy text</string>
+    <string name="file_saved_downloads">Saved to Downloads/QRshare</string>
+
+    <!-- History kind labels -->
+    <string name="kind_wifi">Wi-Fi</string>
+    <string name="kind_contact">Contact</string>
+    <string name="kind_event">Event</string>
+    <string name="kind_upi">UPI</string>
+    <string name="kind_2fa">2FA</string>
+    <string name="kind_location">Location</string>
+    <string name="kind_email">Email</string>
+    <string name="kind_sms">SMS</string>
+    <string name="kind_phone">Phone</string>
+    <string name="kind_file">File</string>
+    <string name="kind_link">Link</string>
+    <string name="kind_text">Text</string>
+
+    <!-- Template controls & validation -->
+    <string name="template_hidden_network">Hidden network</string>
+    <string name="template_security">Security type</string>
+    <string name="error_required">Required</string>
+    <string name="error_invalid_lat">Enter a latitude between -90 and 90</string>
+    <string name="error_invalid_lon">Enter a longitude between -180 and 180</string>
+    <string name="error_invalid_date">Use yyyy-MM-dd HH:mm</string>
+    <string name="error_invalid_email">Enter a valid email address</string>
+    <string name="error_invalid_upi">Enter a UPI ID like name@bank</string>
+    <string name="error_invalid_amount">Enter a positive amount</string>
+    <string name="error_invalid_totp">Enter a valid Base32 secret</string>
 </resources>
