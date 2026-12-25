@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,10 +23,13 @@ import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.ListAdapter;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -38,6 +43,7 @@ import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -79,17 +85,22 @@ public class MainActivity extends AppCompatActivity {
 
     private EditText input;
     private ImageView qrView;
+    private View placeholderGroup;
     private TextView budgetView;
     private TextView placeholder;
-    private Button clipboardButton;
+    private View clipboardButton;
     private View pagerBar;
     private TextView pageView;
+    private View actionStrip;
+    private TextView btnQuickUse;
+    private View clearButton;
 
     private final List<String> pages = new ArrayList<>();
     private int pageIndex;
     private int eccIndex = QrCapacity.DEFAULT_ECC;
     private Bitmap currentBitmap;
     private String lastRecorded;
+    private String lastRenderedKey;
     private boolean pendingClipboardPaste;
     private byte[] pendingDocBytes;
     private boolean pendingDocRecordHistory;
@@ -115,7 +126,7 @@ public class MainActivity extends AppCompatActivity {
         WindowInsetsControllerCompat controller =
                 WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
-            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightStatusBars(!night);
             controller.setAppearanceLightNavigationBars(!night);
         }
 
@@ -127,11 +138,19 @@ public class MainActivity extends AppCompatActivity {
 
         input = findViewById(R.id.qr_subtitle);
         qrView = findViewById(R.id.image_view_qr);
+        placeholderGroup = findViewById(R.id.placeholder_group);
         budgetView = findViewById(R.id.tv_budget);
         placeholder = findViewById(R.id.tv_placeholder);
         clipboardButton = findViewById(R.id.btn_clipboard);
         pagerBar = findViewById(R.id.pager_bar);
         pageView = findViewById(R.id.tv_page);
+        actionStrip = findViewById(R.id.action_strip);
+        btnQuickUse = findViewById(R.id.btn_quick_use);
+        clearButton = findViewById(R.id.btn_clear);
+
+        View btnQuickShare = findViewById(R.id.btn_quick_share);
+        View btnQuickSave = findViewById(R.id.btn_quick_save);
+        View btnQuickCopy = findViewById(R.id.btn_quick_copy);
 
         eccIndex = QrStyle.ecc(this);
 
@@ -200,8 +219,33 @@ public class MainActivity extends AppCompatActivity {
         Button next = findViewById(R.id.btn_next);
         prev.setOnClickListener(v -> showPage(pageIndex - 1));
         next.setOnClickListener(v -> showPage(pageIndex + 1));
-        clipboardButton.setOnClickListener(v -> pasteFromClipboard());
+        clipboardButton.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            pasteFromClipboard();
+        });
+        clearButton.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            setSingleText("");
+        });
 
+        btnQuickShare.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            shareImage();
+        });
+        btnQuickSave.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            saveImage();
+        });
+        btnQuickCopy.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            copyText();
+        });
+        btnQuickUse.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            performPrimaryAction(input.getText().toString());
+        });
+
+        qrView.setOnClickListener(UiMotion::tapPulse);
         qrView.setOnLongClickListener(this::showImageMenu);
 
         input.addTextChangedListener(new TextWatcher() {
@@ -218,6 +262,7 @@ public class MainActivity extends AppCompatActivity {
                 if (!pages.isEmpty() && pageIndex >= 0 && pageIndex < pages.size()) {
                     pages.set(pageIndex, s.toString());
                 }
+                updateClearButton(s);
                 handler.removeCallbacks(renderTask);
                 handler.postDelayed(renderTask, RENDER_DELAY_MS);
             }
@@ -228,6 +273,8 @@ public class MainActivity extends AppCompatActivity {
         if (savedInstanceState != null) {
             restoreState(savedInstanceState);
         } else {
+            UiMotion.fadeInUp(findViewById(R.id.image_frame), 0L, 12f);
+            UiMotion.fadeInUp(findViewById(R.id.frame_layout), 50L, 12f);
             handleIntent(getIntent());
         }
     }
@@ -456,19 +503,19 @@ public class MainActivity extends AppCompatActivity {
     private void applyPage() {
         updatePager();
         String text = pages.isEmpty() ? "" : pages.get(pageIndex);
-        handler.removeCallbacks(renderTask);
         if (!text.contentEquals(input.getText())) {
             input.setText(text);
         }
+        handler.removeCallbacks(renderTask);
         render();
     }
 
     private void updatePager() {
         if (pages.size() > 1) {
-            pagerBar.setVisibility(View.VISIBLE);
             pageView.setText(getString(R.string.page_fmt, pageIndex + 1, pages.size()));
+            UiMotion.showPill(pagerBar);
         } else {
-            pagerBar.setVisibility(View.GONE);
+            UiMotion.hidePill(pagerBar);
         }
     }
 
@@ -526,14 +573,17 @@ public class MainActivity extends AppCompatActivity {
 
     private void render() {
         String text = input.getText().toString();
+        updateClearButton(text);
         updateClipboardOffer(text);
 
         if (text.trim().isEmpty()) {
             renderGeneration.incrementAndGet();
             currentBitmap = null;
+            lastRenderedKey = null;
             qrView.setImageDrawable(null);
             showPlaceholder(R.string.qr_placeholder);
-            budgetView.setText("");
+            UiMotion.hidePill(budgetView);
+            UiMotion.hidePill(actionStrip);
             return;
         }
 
@@ -542,12 +592,15 @@ public class MainActivity extends AppCompatActivity {
         if (baseEcc < 0) {
             renderGeneration.incrementAndGet();
             currentBitmap = null;
+            lastRenderedKey = null;
             qrView.setImageDrawable(null);
             showPlaceholder(R.string.qr_placeholder_too_large);
             budgetView.setTextColor(ContextCompat.getColor(this, R.color.budget_over));
             budgetView.setText(getString(R.string.data_too_large_fmt,
                     IntentUtil.formatSize(length),
                     IntentUtil.formatSize(QrCapacity.maxBytes(QrCapacity.ECC_L))));
+            UiMotion.showPill(budgetView);
+            UiMotion.hidePill(actionStrip);
             return;
         }
 
@@ -562,6 +615,8 @@ public class MainActivity extends AppCompatActivity {
             Bitmap logo = hasLogoFile ? QrStyle.logo(appContext) : null;
             boolean useLogo = logo != null && QrCapacity.fitsWithLogo(length);
             int ecc = QrCapacity.effectiveEcc(requestedEcc, length, useLogo);
+            String renderKey = text + "|" + ecc + "|" + foreground + "|" + background
+                    + "|" + useLogo + "|" + System.identityHashCode(logo);
             try {
                 Bitmap bitmap = QrEngine.encode(text, ecc, foreground, background,
                         useLogo ? logo : null);
@@ -571,9 +626,13 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     currentBitmap = bitmap;
-                    placeholder.setVisibility(View.GONE);
-                    qrView.setVisibility(View.VISIBLE);
+                    boolean changed = !renderKey.equals(lastRenderedKey);
+                    lastRenderedKey = renderKey;
+                    placeholderGroup.setVisibility(View.GONE);
                     qrView.setImageBitmap(currentBitmap);
+                    if (changed || qrView.getVisibility() != View.VISIBLE) {
+                        UiMotion.popIn(qrView);
+                    }
                     boolean tight = QrCapacity.isTight(length, ecc);
                     budgetView.setTextColor(ContextCompat.getColor(this,
                             tight ? R.color.budget_warn : R.color.budget_ok));
@@ -581,6 +640,8 @@ public class MainActivity extends AppCompatActivity {
                             IntentUtil.formatSize(length),
                             IntentUtil.formatSize(QrCapacity.maxBytes(ecc)),
                             getString(R.string.ecc_short, QrCapacity.name(ecc))));
+                    UiMotion.showPill(budgetView);
+                    updateActionStrip(text);
                 });
             } catch (WriterException e) {
                 handler.post(() -> {
@@ -588,8 +649,11 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     currentBitmap = null;
+                    lastRenderedKey = null;
                     qrView.setImageDrawable(null);
                     showPlaceholder(R.string.qr_placeholder_too_large);
+                    UiMotion.hidePill(budgetView);
+                    UiMotion.hidePill(actionStrip);
                     toast(getString(R.string.data_too_large));
                 });
             }
@@ -598,13 +662,44 @@ public class MainActivity extends AppCompatActivity {
 
     private void showPlaceholder(int textRes) {
         placeholder.setText(textRes);
-        placeholder.setVisibility(View.VISIBLE);
         qrView.setVisibility(View.GONE);
+        UiMotion.showPill(placeholderGroup);
+    }
+
+    private void updateClearButton(CharSequence text) {
+        if (text != null && text.length() > 0) {
+            UiMotion.showPill(clearButton);
+        } else {
+            UiMotion.hidePill(clearButton);
+        }
+    }
+
+    private void updateActionStrip(String text) {
+        String label = PayloadActions.label(this, text);
+        if (label != null) {
+            btnQuickUse.setText(label);
+            UiMotion.showPill(btnQuickUse);
+        } else {
+            UiMotion.hidePill(btnQuickUse);
+        }
+        UiMotion.showPill(actionStrip);
     }
 
     private void updateClipboardOffer(String text) {
         boolean show = text.trim().isEmpty() && hasClipboardText();
-        clipboardButton.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            UiMotion.showPill(clipboardButton);
+        } else {
+            UiMotion.hidePill(clipboardButton);
+        }
+    }
+
+    private void performPrimaryAction(String text) {
+        if (IntentUtil.isFilePayload(text)) {
+            savePackedFile(text);
+        } else {
+            PayloadActions.perform(this, text);
+        }
     }
 
     private void recordHistory() {
@@ -622,7 +717,19 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         getMenuInflater().inflate(R.menu.menu_main, menu);
+        int tint = ContextCompat.getColor(this, R.color.text_primary);
+        tintMenuIcon(menu.findItem(R.id.action_scan), tint);
+        tintMenuIcon(menu.findItem(R.id.action_templates), tint);
         return true;
+    }
+
+    private static void tintMenuIcon(MenuItem item, int color) {
+        if (item == null || item.getIcon() == null) {
+            return;
+        }
+        Drawable wrapped = DrawableCompat.wrap(item.getIcon().mutate());
+        DrawableCompat.setTint(wrapped, color);
+        item.setIcon(wrapped);
     }
 
     @Override
@@ -664,6 +771,7 @@ public class MainActivity extends AppCompatActivity {
             Intent intent = new Intent(this, ScanActivity.class);
             intent.putExtra(ScanActivity.EXTRA_RETURN, true);
             scanLauncher.launch(intent);
+            UiMotion.applyOpenTransition(this);
             return true;
         }
         if (id == R.id.action_templates) {
@@ -671,12 +779,7 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.action_use) {
-            String text = input.getText().toString();
-            if (IntentUtil.isFilePayload(text)) {
-                savePackedFile(text);
-            } else {
-                PayloadActions.perform(this, text);
-            }
+            performPrimaryAction(input.getText().toString());
             return true;
         }
         if (id == R.id.action_style) {
@@ -689,6 +792,7 @@ public class MainActivity extends AppCompatActivity {
         }
         if (id == R.id.action_history) {
             historyLauncher.launch(new Intent(this, HistoryActivity.class));
+            UiMotion.applyOpenTransition(this);
             return true;
         }
         if (id == R.id.action_save) {
@@ -765,21 +869,33 @@ public class MainActivity extends AppCompatActivity {
     // ----------------------------------------------------------------- style
 
     private void showStyleDialog() {
-        String[] items = {
-                getString(R.string.style_foreground),
-                getString(R.string.style_background),
-                QrStyle.hasLogo(this) ? getString(R.string.style_logo_change)
-                        : getString(R.string.style_logo_add)
-        };
+        boolean customized = QrStyle.foreground(this) != QrStyle.DEFAULT_FG
+                || QrStyle.background(this) != QrStyle.DEFAULT_BG
+                || QrStyle.hasLogo(this);
+        List<String> options = new ArrayList<>();
+        options.add(getString(R.string.style_foreground));
+        options.add(getString(R.string.style_background));
+        options.add(QrStyle.hasLogo(this) ? getString(R.string.style_logo_change)
+                : getString(R.string.style_logo_add));
+        if (customized) {
+            options.add(getString(R.string.style_reset));
+        }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.style_title)
-                .setItems(items, (dialog, which) -> {
+                .setItems(options.toArray(new String[0]), (dialog, which) -> {
                     if (which == 0) {
                         pickForeground();
                     } else if (which == 1) {
                         pickBackground();
-                    } else {
+                    } else if (which == 2) {
                         pickLogo();
+                    } else {
+                        QrStyle.setColors(this, QrStyle.DEFAULT_FG, QrStyle.DEFAULT_BG);
+                        QrStyle.clearLogo(this);
+                        QrWidget.refresh(this);
+                        lastRenderedKey = null;
+                        toast(getString(R.string.style_reset_done));
+                        render();
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -787,23 +903,49 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pickForeground() {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.style_foreground)
-                .setItems(R.array.swatch_names, (dialog, which) -> {
-                    if (which >= 0 && which < SWATCH_COLORS.length) {
-                        applyColors(SWATCH_COLORS[which], QrStyle.background(this));
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        showColorPicker(R.string.style_foreground, R.array.swatch_names, SWATCH_COLORS,
+                which -> applyColors(SWATCH_COLORS[which], QrStyle.background(this)));
     }
 
     private void pickBackground() {
+        showColorPicker(R.string.style_background, R.array.background_names, BACKGROUND_COLORS,
+                which -> applyColors(QrStyle.foreground(this), BACKGROUND_COLORS[which]));
+    }
+
+    private interface ColorSelect {
+        void onPick(int index);
+    }
+
+    private void showColorPicker(int titleRes, int namesRes, int[] colors, ColorSelect onPick) {
+        String[] names = getResources().getStringArray(namesRes);
+        final int dotSize = (int) (getResources().getDisplayMetrics().density * 22 + 0.5f);
+        final int pad = (int) (getResources().getDisplayMetrics().density * 12 + 0.5f);
+        final int stroke = Math.max(1, (int) (getResources().getDisplayMetrics().density + 0.5f));
+
+        ListAdapter adapter = new ArrayAdapter<String>(
+                this, android.R.layout.select_dialog_item, android.R.id.text1, names) {
+            @NonNull
+            @Override
+            public View getView(int position, View convertView, @NonNull ViewGroup parent) {
+                View row = super.getView(position, convertView, parent);
+                TextView tv = row.findViewById(android.R.id.text1);
+                if (tv != null && position >= 0 && position < colors.length) {
+                    GradientDrawable dot = new GradientDrawable();
+                    dot.setShape(GradientDrawable.OVAL);
+                    dot.setColor(colors[position]);
+                    dot.setStroke(stroke, 0x44888888);
+                    dot.setBounds(0, 0, dotSize, dotSize);
+                    tv.setCompoundDrawablesRelative(dot, null, null, null);
+                    tv.setCompoundDrawablePadding(pad);
+                }
+                return row;
+            }
+        };
         new AlertDialog.Builder(this)
-                .setTitle(R.string.style_background)
-                .setItems(R.array.background_names, (dialog, which) -> {
-                    if (which >= 0 && which < BACKGROUND_COLORS.length) {
-                        applyColors(QrStyle.foreground(this), BACKGROUND_COLORS[which]);
+                .setTitle(titleRes)
+                .setAdapter(adapter, (dialog, which) -> {
+                    if (which >= 0 && which < colors.length) {
+                        onPick.onPick(which);
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)

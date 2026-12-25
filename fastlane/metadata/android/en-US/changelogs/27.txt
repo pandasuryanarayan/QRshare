@@ -1,0 +1,6 @@
+* Redesigned UI with a Swiss-minimal palette, crisp dark slate theme, and matching status bar polarity
+* Added 24dp bordered QR stage card, illustrated empty states, and clean rounded surfaces
+* Added quick-action pill strip (Open/Use, Share, Save, Copy) and a clearable text composer
+* Redesigned live scanner with corner-bracket reticle, sweeping scan beam, and frosted control dock
+* Added history category badges, swatch indicators in colour picker, and a one-tap Black on White style reset
+* Added smooth motion transitions, pop-in reveals, staggered history rows, and form error shake feedback

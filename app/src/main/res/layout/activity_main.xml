@@ -12,21 +12,24 @@
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@android:color/transparent"
+        android:elevation="0dp"
         android:minHeight="?attr/actionBarSize"
-        android:background="?attr/colorPrimary"
-        android:elevation="4dp"
-        app:popupTheme="@style/ThemeOverlay.AppCompat.Light"
         app:title="@string/app_name"
-        app:titleTextColor="#FFFFFFFF" />
+        app:titleTextColor="@color/text_primary" />
 
     <FrameLayout
         android:id="@+id/image_frame"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_margin="12dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="8dp"
         android:layout_weight="1"
         android:background="@drawable/card_bg"
-        android:padding="8dp">
+        android:elevation="2dp"
+        android:padding="16dp">
 
         <ImageView
             android:id="@+id/image_view_qr"
@@ -36,35 +39,65 @@
             android:contentDescription="@string/qr_code_description"
             android:scaleType="fitCenter" />
 
-        <TextView
-            android:id="@+id/tv_placeholder"
+        <LinearLayout
+            android:id="@+id/placeholder_group"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:gravity="center"
+            android:orientation="vertical"
             android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:text="@string/qr_placeholder"
-            android:textColor="@color/placeholder"
-            android:textSize="14sp" />
+            android:paddingEnd="24dp">
 
-        <Button
+            <ImageView
+                android:id="@+id/iv_placeholder_icon"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:alpha="0.55"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_qr_ghost" />
+
+            <TextView
+                android:id="@+id/tv_placeholder"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:text="@string/qr_placeholder"
+                android:textColor="@color/placeholder"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <TextView
             android:id="@+id/btn_clipboard"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="8dp"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/pill_accent_bg"
+            android:clickable="true"
+            android:drawablePadding="8dp"
+            android:elevation="2dp"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="40dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="18dp"
             android:text="@string/paste_clipboard"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            android:textColor="@color/accent_on"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:drawableStartCompat="@drawable/ic_paste" />
 
         <LinearLayout
             android:id="@+id/pager_bar"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="4dp"
+            android:layout_marginBottom="2dp"
             android:background="@drawable/pill_bg"
+            android:elevation="3dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:visibility="gone">
@@ -85,10 +118,11 @@
                 android:id="@+id/tv_page"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:paddingStart="4dp"
-                android:paddingEnd="4dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
                 android:textColor="#FFFFFFFF"
                 android:textSize="12sp"
+                android:textStyle="bold"
                 tools:text="1 / 3" />
 
             <Button
@@ -107,20 +141,124 @@
 
     <TextView
         android:id="@+id/tv_budget"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:background="@drawable/pill_subtle_bg"
         android:gravity="center"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
         android:paddingBottom="4dp"
         android:textColor="@color/budget_ok"
         android:textSize="11sp"
-        tools:text="312 / 2331 bytes · ECC M" />
+        android:visibility="gone"
+        tools:text="312 / 2,331 bytes · ECC M"
+        tools:visibility="visible" />
+
+    <HorizontalScrollView
+        android:id="@+id/action_strip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:clipToPadding="false"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:scrollbars="none"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btn_quick_use"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/pill_accent_bg"
+                android:clickable="true"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="40dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="16dp"
+                android:textColor="@color/accent_on"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:drawableStartCompat="@drawable/ic_open_external"
+                tools:text="Open link"
+                tools:visibility="visible" />
+
+            <TextView
+                android:id="@+id/btn_quick_share"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/pill_surface_bg"
+                android:clickable="true"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="40dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="16dp"
+                android:text="@string/quick_share"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                app:drawableStartCompat="@drawable/ic_share" />
+
+            <TextView
+                android:id="@+id/btn_quick_save"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/pill_surface_bg"
+                android:clickable="true"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="40dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="16dp"
+                android:text="@string/quick_save"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                app:drawableStartCompat="@drawable/ic_save" />
+
+            <TextView
+                android:id="@+id/btn_quick_copy"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/pill_surface_bg"
+                android:clickable="true"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="40dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="16dp"
+                android:text="@string/quick_copy"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                app:drawableStartCompat="@drawable/ic_copy" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <FrameLayout
         android:id="@+id/frame_layout"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_margin="12dp"
-        android:layout_weight="1"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="14dp"
+        android:layout_weight="0.82"
         tools:context=".MainActivity">
 
         <EditText
@@ -132,9 +270,28 @@
             android:hint="@string/empty_hint"
             android:imeOptions="flagNoFullscreen"
             android:inputType="textMultiLine|textCapSentences"
-            android:padding="16dp"
+            android:lineSpacingMultiplier="1.2"
+            android:paddingStart="16dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="48dp"
+            android:paddingBottom="14dp"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/placeholder"
             android:textSize="14sp"
             tools:ignore="Autofill" />
+
+        <ImageButton
+            android:id="@+id/btn_clear"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="2dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/clear_input"
+            android:src="@drawable/ic_clear"
+            android:visibility="gone"
+            tools:visibility="visible" />
     </FrameLayout>
 
 </LinearLayout>

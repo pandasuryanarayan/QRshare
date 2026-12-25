@@ -105,9 +105,13 @@ public final class TemplateDialog {
             field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             field.setInputType(inputTypeFor(which, i));
             inputs[i] = field;
-            container.addView(field, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) {
+                lp.topMargin = dp(activity, 8);
+            }
+            container.addView(field, lp);
         }
 
         ScrollView scroll = new ScrollView(activity);
@@ -215,61 +219,50 @@ public final class TemplateDialog {
         }
     }
 
+    private static boolean failField(Activity activity, EditText field, int errorRes) {
+        field.setError(activity.getString(errorRes));
+        field.requestFocus();
+        UiMotion.shake(field);
+        return false;
+    }
+
     private static boolean validate(Activity activity, int which, EditText[] inputs, String[] values) {
         if (values[0].trim().isEmpty()) {
-            inputs[0].setError(activity.getString(R.string.error_required));
-            inputs[0].requestFocus();
-            return false;
+            return failField(activity, inputs[0], R.string.error_required);
         }
         switch (which) {
             case 2: // UPI
                 if (!values[0].trim().contains("@")) {
-                    inputs[0].setError(activity.getString(R.string.error_invalid_upi));
-                    inputs[0].requestFocus();
-                    return false;
+                    return failField(activity, inputs[0], R.string.error_invalid_upi);
                 }
                 if (!Payloads.isValidAmount(values[2])) {
-                    inputs[2].setError(activity.getString(R.string.error_invalid_amount));
-                    inputs[2].requestFocus();
-                    return false;
+                    return failField(activity, inputs[2], R.string.error_invalid_amount);
                 }
                 return true;
             case 3: // Event
                 if (!Payloads.isValidEventDateInput(values[2])) {
-                    inputs[2].setError(activity.getString(R.string.error_invalid_date));
-                    inputs[2].requestFocus();
-                    return false;
+                    return failField(activity, inputs[2], R.string.error_invalid_date);
                 }
                 if (!Payloads.isValidEventDateInput(values[3])) {
-                    inputs[3].setError(activity.getString(R.string.error_invalid_date));
-                    inputs[3].requestFocus();
-                    return false;
+                    return failField(activity, inputs[3], R.string.error_invalid_date);
                 }
                 return true;
             case 4: // Geo
                 if (!Payloads.isValidCoordinate(values[0], -90.0d, 90.0d)) {
-                    inputs[0].setError(activity.getString(R.string.error_invalid_lat));
-                    inputs[0].requestFocus();
-                    return false;
+                    return failField(activity, inputs[0], R.string.error_invalid_lat);
                 }
                 if (!Payloads.isValidCoordinate(values[1], -180.0d, 180.0d)) {
-                    inputs[1].setError(activity.getString(R.string.error_invalid_lon));
-                    inputs[1].requestFocus();
-                    return false;
+                    return failField(activity, inputs[1], R.string.error_invalid_lon);
                 }
                 return true;
             case 5: // Email
                 if (!values[0].trim().contains("@")) {
-                    inputs[0].setError(activity.getString(R.string.error_invalid_email));
-                    inputs[0].requestFocus();
-                    return false;
+                    return failField(activity, inputs[0], R.string.error_invalid_email);
                 }
                 return true;
             case 8: // TOTP
                 if (!Payloads.isValidBase32(values[0])) {
-                    inputs[0].setError(activity.getString(R.string.error_invalid_totp));
-                    inputs[0].requestFocus();
-                    return false;
+                    return failField(activity, inputs[0], R.string.error_invalid_totp);
                 }
                 return true;
             default:

@@ -1,14 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="toolbar">#FF111827</color>
-    <color name="toolbar_night">#FF1F2937</color>
-    <color name="accent">#FF0F766E</color>
-    <color name="window_bg">#FFF3F4F6</color>
-    <color name="window_bg_night">#FF000000</color>
+    <color name="surface_canvas">#FFF6F7F9</color>
+    <color name="surface_card">#FFFFFFFF</color>
+    <color name="surface_chip">#FFE9EEF5</color>
+    <color name="card_stroke">#FFE2E8F0</color>
     <color name="qr_card">#FFFFFFFF</color>
-    <color name="budget_ok">#FF6B7280</color>
-    <color name="budget_warn">#FFB45309</color>
-    <color name="budget_over">#FFB91C1C</color>
-    <color name="scrim">#66000000</color>
-    <color name="placeholder">#FF9CA3AF</color>
+
+    <color name="text_primary">#FF0F172A</color>
+    <color name="text_secondary">#FF64748B</color>
+    <color name="placeholder">#FF94A3B8</color>
+
+    <color name="accent">#FF0D9488</color>
+    <color name="accent_soft">#FFE6F7F5</color>
+    <color name="accent_on">#FFFFFFFF</color>
+    <color name="ripple_subtle">#1A0F172A</color>
+    <color name="ripple_accent">#33FFFFFF</color>
+
+    <color name="budget_ok">#FF64748B</color>
+    <color name="budget_warn">#FFD97706</color>
+    <color name="budget_over">#FFDC2626</color>
+
+    <color name="scrim">#CC0F172A</color>
+    <color name="scan_beam">#FF2DD4BF</color>
 </resources>

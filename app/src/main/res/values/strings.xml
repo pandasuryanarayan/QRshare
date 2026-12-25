@@ -163,4 +163,12 @@
     <string name="error_invalid_upi">Enter a UPI ID like name@bank</string>
     <string name="error_invalid_amount">Enter a positive amount</string>
     <string name="error_invalid_totp">Enter a valid Base32 secret</string>
+
+    <!-- Redesigned UI actions -->
+    <string name="clear_input">Clear text</string>
+    <string name="quick_share">Share</string>
+    <string name="quick_save">Save</string>
+    <string name="quick_copy">Copy</string>
+    <string name="style_reset">Reset to Black on White</string>
+    <string name="style_reset_done">Reset to default style</string>
 </resources>

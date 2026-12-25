@@ -6,7 +6,7 @@
     android:background="@drawable/card_bg"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="8dp">
+    android:padding="10dp">
 
     <ImageView
         android:id="@+id/widget_image"

@@ -1,6 +1,8 @@
 package com.wchung.qrshare;
 
 import android.Manifest;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -15,7 +17,7 @@ import android.os.VibratorManager;
 import android.util.Size;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -63,6 +65,10 @@ public class ScanActivity extends AppCompatActivity {
 
     private PreviewView previewView;
     private TextView hintView;
+    private View reticleBox;
+    private View scanBeam;
+    private View torchButton;
+    private ObjectAnimator beamAnimator;
     private ExecutorService cameraExecutor;
     private QRCodeReader reader;
     private Map<DecodeHintType, Object> decodeHints;
@@ -82,6 +88,7 @@ public class ScanActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        UiMotion.configureCloseTransition(this);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_scan);
 
@@ -95,6 +102,8 @@ public class ScanActivity extends AppCompatActivity {
         returnResult = getIntent().getBooleanExtra(EXTRA_RETURN, false);
         previewView = findViewById(R.id.preview);
         hintView = findViewById(R.id.tv_scan_hint);
+        reticleBox = findViewById(R.id.scan_reticle_box);
+        scanBeam = findViewById(R.id.scan_beam);
         View controls = findViewById(R.id.scan_controls);
         applyInsets(hintView, controls);
 
@@ -134,19 +143,59 @@ public class ScanActivity extends AppCompatActivity {
                     finish();
                 });
 
-        Button torch = findViewById(R.id.btn_torch);
-        Button gallery = findViewById(R.id.btn_gallery);
-        Button close = findViewById(R.id.btn_close);
+        torchButton = findViewById(R.id.btn_torch);
+        View gallery = findViewById(R.id.btn_gallery);
+        View close = findViewById(R.id.btn_close);
 
-        torch.setOnClickListener(v -> toggleTorch());
-        gallery.setOnClickListener(v -> imageLauncher.launch("image/*"));
-        close.setOnClickListener(v -> finish());
+        torchButton.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            toggleTorch();
+        });
+        gallery.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            imageLauncher.launch("image/*");
+        });
+        close.setOnClickListener(v -> {
+            UiMotion.tapPulse(v);
+            finish();
+        });
+
+        UiMotion.fadeInUp(hintView, 60L, 12f);
+        UiMotion.fadeInUp(controls, 80L, 18f);
+        reticleBox.post(this::startBeam);
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 == PackageManager.PERMISSION_GRANTED) {
             startCamera();
         } else {
             permissionLauncher.launch(Manifest.permission.CAMERA);
+        }
+    }
+
+    private void startBeam() {
+        if (reticleBox == null || scanBeam == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        int travel = reticleBox.getHeight() - scanBeam.getHeight()
+                - ((ViewGroup.MarginLayoutParams) scanBeam.getLayoutParams()).topMargin * 2;
+        if (travel <= 0) {
+            return;
+        }
+        if (beamAnimator != null) {
+            beamAnimator.cancel();
+        }
+        beamAnimator = ObjectAnimator.ofFloat(scanBeam, View.TRANSLATION_Y, 0f, travel);
+        beamAnimator.setDuration(1700L);
+        beamAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        beamAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        beamAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
+        beamAnimator.start();
+    }
+
+    private void stopBeam() {
+        if (beamAnimator != null) {
+            beamAnimator.cancel();
+            beamAnimator = null;
         }
     }
 
@@ -180,10 +229,17 @@ public class ScanActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        stopBeam();
         super.onDestroy();
         if (cameraExecutor != null) {
             cameraExecutor.shutdown();
         }
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        UiMotion.applyFinishTransition(this);
     }
 
     private void startCamera() {
@@ -222,6 +278,8 @@ public class ScanActivity extends AppCompatActivity {
         }
         torchOn = !torchOn;
         camera.getCameraControl().enableTorch(torchOn);
+        torchButton.setBackgroundResource(
+                torchOn ? R.drawable.scan_btn_active_bg : R.drawable.scan_btn_bg);
     }
 
     private void analyze(@NonNull ImageProxy image) {
@@ -331,6 +389,8 @@ public class ScanActivity extends AppCompatActivity {
             if (isFinishing() || isDestroyed()) {
                 return;
             }
+            stopBeam();
+            UiMotion.tapPulse(reticleBox);
             vibrate();
             if (returnResult) {
                 Intent data = new Intent();

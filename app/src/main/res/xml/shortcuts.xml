@@ -2,7 +2,7 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:enabled="true"
-        android:icon="@drawable/ic_scan"
+        android:icon="@drawable/ic_shortcut_scan"
         android:shortcutId="scan"
         android:shortcutLongLabel="@string/shortcut_scan_long"
         android:shortcutShortLabel="@string/shortcut_scan">
@@ -13,7 +13,7 @@
     </shortcut>
     <shortcut
         android:enabled="true"
-        android:icon="@drawable/ic_templates"
+        android:icon="@drawable/ic_shortcut_paste"
         android:shortcutId="clipboard"
         android:shortcutLongLabel="@string/shortcut_clipboard_long"
         android:shortcutShortLabel="@string/shortcut_clipboard">

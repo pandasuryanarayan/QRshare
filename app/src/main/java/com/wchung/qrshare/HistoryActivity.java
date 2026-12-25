@@ -35,11 +35,13 @@ public class HistoryActivity extends AppCompatActivity {
     public static final String EXTRA_SELECTED = "selected_text";
 
     private LinearLayout list;
-    private TextView empty;
+    private View emptyGroup;
+    private boolean animateEntrance = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        UiMotion.configureCloseTransition(this);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_history);
 
@@ -48,7 +50,7 @@ public class HistoryActivity extends AppCompatActivity {
         WindowInsetsControllerCompat controller =
                 WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
-            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightStatusBars(!night);
             controller.setAppearanceLightNavigationBars(!night);
         }
 
@@ -62,10 +64,17 @@ public class HistoryActivity extends AppCompatActivity {
         applyInsets(toolbar, scroll);
 
         list = findViewById(R.id.history_list);
-        empty = findViewById(R.id.history_empty);
+        emptyGroup = findViewById(R.id.history_empty_group);
         toolbar.setNavigationOnClickListener(v -> finish());
 
+        animateEntrance = savedInstanceState == null;
         render();
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        UiMotion.applyFinishTransition(this);
     }
 
     private void applyInsets(Toolbar toolbar, View scroll) {
@@ -117,20 +126,29 @@ public class HistoryActivity extends AppCompatActivity {
     private void render() {
         list.removeAllViews();
         List<HistoryStore.Entry> entries = HistoryStore.load(this);
-        empty.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
+        if (entries.isEmpty()) {
+            UiMotion.showPill(emptyGroup);
+            animateEntrance = false;
+            return;
+        }
+        emptyGroup.setVisibility(View.GONE);
 
         LayoutInflater inflater = LayoutInflater.from(this);
         DateFormat format = DateFormat.getDateTimeInstance(
                 DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault());
 
+        boolean stagger = animateEntrance;
+        animateEntrance = false;
+        int index = 0;
         for (HistoryStore.Entry entry : entries) {
             View row = inflater.inflate(R.layout.item_history, list, false);
             TextView text = row.findViewById(R.id.item_text);
+            TextView kindView = row.findViewById(R.id.item_kind);
             TextView meta = row.findViewById(R.id.item_meta);
 
             text.setText(entry.text);
-            meta.setText(String.format(Locale.getDefault(), "%s · %s",
-                    kindLabel(entry.kind), format.format(new Date(entry.time))));
+            kindView.setText(kindLabel(entry.kind));
+            meta.setText(format.format(new Date(entry.time)));
 
             row.setOnClickListener(v -> openEntry(entry.text));
             row.setOnLongClickListener(v -> {
@@ -138,6 +156,10 @@ public class HistoryActivity extends AppCompatActivity {
                 return true;
             });
             list.addView(row);
+            if (stagger && index < 10) {
+                UiMotion.fadeInUp(row, index * 26L, 12f);
+            }
+            index++;
         }
     }
 

@@ -6,12 +6,14 @@
         android:id="@+id/action_scan"
         android:icon="@drawable/ic_scan"
         android:title="@string/menu_scan"
+        app:iconTint="@color/text_primary"
         app:showAsAction="always" />
 
     <item
         android:id="@+id/action_templates"
         android:icon="@drawable/ic_templates"
         android:title="@string/menu_templates"
+        app:iconTint="@color/text_primary"
         app:showAsAction="always" />
 
     <item
